@@ -2,6 +2,7 @@ package com.rs.payments.wallet.model;
 
 import io.swagger.v3.oas.annotations.media.Schema;
 import java.util.UUID;
+import jakarta.persistence.Column;
 import jakarta.persistence.Entity;
 import jakarta.persistence.EnumType;
 import jakarta.persistence.Enumerated;
@@ -36,16 +37,18 @@ public class Transaction {
     @Schema(description = "Wallet associated with the transaction")
     private Wallet wallet;
 
-    @Schema(description = "Amount of the transaction", example = "50.00")
+    @Column(nullable = false)
     private BigDecimal amount;
 
     @Enumerated(EnumType.STRING)
-    @Schema(description = "Type of the transaction (DEBIT/CREDIT)")
+    @Column(nullable = false)
+    @Schema(description = "Type of the transaction (DEPOSIT/WITHDRAWAL/TRANSFER_IN/TRANSFER_OUT)")
     private TransactionType type;
 
-    @Schema(description = "Timestamp of when the transaction occurred")
+    @Column(nullable = false)
     private LocalDateTime timestamp;
 
-    @Schema(description = "Description of the transaction", example = "Payment for services")
+    @Schema(description = "Description of the transaction", example = "Deposit")
+    @Column(length = 500)
     private String description;
 }

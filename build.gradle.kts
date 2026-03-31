@@ -1,4 +1,5 @@
-import org.gradle.kotlin.dsl.register
+import org.gradle.api.tasks.testing.Test
+import org.gradle.kotlin.dsl.*
 import org.gradle.api.plugins.quality.PmdExtension
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -12,33 +13,13 @@ plugins {
     jacoco
     checkstyle
     pmd
-    id("org.springframework.boot") version "4.0.1"
+    id("org.springframework.boot") version "3.2.4"
     id("io.spring.dependency-management") version "1.1.7"
     id("com.github.spotbugs") version "6.0.26"
 }
 
-checkstyle {
-    toolVersion = "10.21.1"
-    isIgnoreFailures = true
-    maxWarnings = 0
-}
-
-spotbugs {
-    toolVersion = "4.9.0"
-    ignoreFailures = true
-    showProgress = true
-}
-
-configure<PmdExtension> {
-    toolVersion = "7.9.0"
-    isIgnoreFailures = true
-    ruleSetFiles = files("config/pmd/ruleset.xml")
-    ruleSets = listOf()
-}
-
 group = "com.rs.payments"
 version = "0.0.1-SNAPSHOT"
-description = "wallet-service"
 
 java {
     toolchain {
@@ -50,62 +31,80 @@ repositories {
     mavenCentral()
 }
 
+// Define specific versions to ensure they are found
+val springBootVer = "3.2.4"
+val testcontainersVer = "1.19.7"
+val springDocVer = "2.3.0"
+
 sourceSets {
-    test {
+    create("integration") {
         java.srcDir("src/integration/java")
+        resources.srcDir("src/integration/resources")
+        compileClasspath += sourceSets["main"].output +
+                sourceSets["test"].output +
+                configurations["integrationCompileClasspath"]
+        runtimeClasspath += sourceSets["main"].output +
+                sourceSets["test"].output +
+                configurations["integrationRuntimeClasspath"]
+    }
+}
+
+configurations {
+    // Ensure integration tests inherit EVERYTHING from main and test
+    getByName("integrationImplementation") {
+        extendsFrom(configurations.implementation.get(), configurations.testImplementation.get())
+    }
+    getByName("integrationRuntimeOnly") {
+        extendsFrom(configurations.runtimeOnly.get(), configurations.testRuntimeOnly.get())
+    }
+    getByName("integrationAnnotationProcessor") {
+        extendsFrom(configurations.annotationProcessor.get())
     }
 }
 
 dependencies {
-    implementation("org.springframework.boot:spring-boot-starter-data-jpa")
-    implementation("org.springframework.boot:spring-boot-starter-webmvc")
-    implementation("org.springframework.boot:spring-boot-starter-validation")
-    runtimeOnly("org.postgresql:postgresql")
-    
-    testImplementation("org.springframework.boot:spring-boot-starter-data-jpa-test")
-    testImplementation("org.springframework.boot:spring-boot-starter-webmvc-test")
-    testImplementation("org.springframework.boot:spring-boot-starter-test")
-    testImplementation("com.fasterxml.jackson.core:jackson-databind")
-    testImplementation("org.springframework.boot:spring-boot-testcontainers")
-    testImplementation("org.testcontainers:testcontainers-junit-jupiter")
-    testImplementation("org.testcontainers:testcontainers-postgresql")
+    // --- MAIN APPLICATION DEPENDENCIES ---
+    implementation("org.springframework.boot:spring-boot-starter-data-jpa:$springBootVer")
+    // FIX: was spring-boot-starter-webmvc (does not exist), correct artifact is spring-boot-starter-web
+    implementation("org.springframework.boot:spring-boot-starter-web:$springBootVer")
+    implementation("org.springframework.boot:spring-boot-starter-validation:$springBootVer")
+    implementation("org.springdoc:springdoc-openapi-starter-webmvc-ui:$springDocVer")
+    runtimeOnly("org.postgresql:postgresql:42.6.1")
+
+    // Lombok (Required for @Data, @AllArgsConstructor, etc)
+    compileOnly("org.projectlombok:lombok:1.18.30")
+    annotationProcessor("org.projectlombok:lombok:1.18.30")
+    testCompileOnly("org.projectlombok:lombok:1.18.30")
+    testAnnotationProcessor("org.projectlombok:lombok:1.18.30")
+
+    // Lombok for integration source set
+    "integrationCompileOnly"("org.projectlombok:lombok:1.18.30")
+    "integrationAnnotationProcessor"("org.projectlombok:lombok:1.18.30")
+
+    // --- TEST DEPENDENCIES ---
+    testImplementation("org.springframework.boot:spring-boot-starter-test:$springBootVer")
+    testImplementation("org.testcontainers:testcontainers:$testcontainersVer")
+    testImplementation("org.testcontainers:junit-jupiter:$testcontainersVer")
+    testImplementation("org.testcontainers:postgresql:$testcontainersVer")
+    testImplementation("org.assertj:assertj-core:3.25.3")
     testRuntimeOnly("org.junit.platform:junit-platform-launcher")
-    
-    implementation("org.projectlombok:lombok")
-    annotationProcessor("org.projectlombok:lombok")
-    implementation("org.springdoc:springdoc-openapi-starter-webmvc-ui:2.8.3")
 }
+
+// --- Tasks & Quality Gates ---
 
 val integrationTest = tasks.register<Test>("integrationTest") {
     description = "Runs integration tests."
     group = "verification"
-    testClassesDirs = sourceSets.test.get().output.classesDirs
-    classpath = sourceSets.test.get().runtimeClasspath
+    testClassesDirs = sourceSets["integration"].output.classesDirs
+    classpath = sourceSets["integration"].runtimeClasspath
     useJUnitPlatform {
         includeTags("integration")
     }
-    shouldRunAfter("test")
-    outputs.upToDateWhen { false }
-}
-
-tasks.check {
-    dependsOn(integrationTest)
-}
-
-tasks.withType<com.github.spotbugs.snom.SpotBugsTask> {
-    reports {
-        register("html") {
-            enabled = true
-        }
-        register("xml") {
-            enabled = true
-        }
-    }
+    shouldRunAfter(tasks.test)
 }
 
 tasks.withType<Test> {
     useJUnitPlatform()
-    finalizedBy("jacocoTestReport")
 }
 
 tasks.jacocoTestReport {
@@ -116,55 +115,39 @@ tasks.jacocoTestReport {
     }
 }
 
+tasks.check {
+    dependsOn(integrationTest)
+}
+
+checkstyle { toolVersion = "10.12.5"; isIgnoreFailures = true }
+spotbugs { ignoreFailures = true }
+configure<PmdExtension> {
+    toolVersion = "7.0.0"
+    isIgnoreFailures = true
+    ruleSets = listOf()
+    ruleSetFiles = files("config/pmd/ruleset.xml")
+}
+
 tasks.register("prepareSubmission") {
     group = "distribution"
-    description = "Prepares the project for submission by archiving git history."
-
     doLast {
         val gitAuthor = try {
-            ProcessBuilder("git", "log", "-1", "--format=%an")
-                .redirectOutput(ProcessBuilder.Redirect.PIPE)
-                .start()
-                .inputStream
-                .bufferedReader()
-                .readText()
-                .trim()
-        } catch (e: Exception) {
-            ""
-        }
-
-        val username = if (gitAuthor.isEmpty()) {
-            "anonymous"
-        } else {
-            gitAuthor.replace(Regex("[^a-zA-Z0-9]"), "")
-        }
-        val dateFormat = SimpleDateFormat("dd-MM-yyyy")
-        val date = dateFormat.format(Date())
-        val fileName = "submission-$username-$date.zip"
-
-        val projectDir = layout.projectDirectory.asFile
-        val zipFile = File(projectDir, fileName)
-
-        println("Zipping project to ${zipFile.absolutePath}")
-
+            ProcessBuilder("git", "log", "-1", "--format=%an").start().inputStream.bufferedReader().readText().trim()
+        } catch (e: Exception) { "anonymous" }
+        val safeName = gitAuthor.replace(Regex("[^a-zA-Z0-9]"), "")
+        val fileName = "submission-$safeName-${SimpleDateFormat("dd-MM-yyyy").format(Date())}.zip"
+        val zipFile = File(layout.projectDirectory.asFile, fileName)
         ZipOutputStream(FileOutputStream(zipFile)).use { zos ->
-            projectDir.walk().onEnter { dir ->
-                val name = dir.name
-                // Exclude the build directory, .gradle, and the zip file itself to prevent recursion loop
-                name != "build" && name != ".gradle" && name != ".idea"
+            layout.projectDirectory.asFile.walk().onEnter { dir ->
+                !listOf("build", ".gradle", ".idea", "out").contains(dir.name)
             }.forEach { file ->
                 if (file.isFile && file.name != fileName) {
-                    val relativePath = file.relativeTo(projectDir).path
-                    val entry = ZipEntry(relativePath)
-                    zos.putNextEntry(entry)
-                    file.inputStream().use { input ->
-                        input.copyTo(zos)
-                    }
+                    zos.putNextEntry(ZipEntry(file.relativeTo(layout.projectDirectory.asFile).path))
+                    file.inputStream().use { it.copyTo(zos) }
                     zos.closeEntry()
                 }
             }
         }
-        println("Zip created successfully at: ${zipFile.absolutePath}")
+        println("Zip created: ${zipFile.absolutePath}")
     }
 }
-
